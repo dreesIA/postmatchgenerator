@@ -1074,6 +1074,60 @@ class EventProcessor:
         
         return fouls[[c for c in cols if c in fouls.columns]]
 
+    def get_set_pieces(self) -> pd.DataFrame:
+        """
+        Extract corners and free kicks, one row per kick, with where the ball went
+
+        Kicks played as passes (including ones whose receiver was offside) end where the
+        pass ended. Free kicks shot straight at goal end where they were saved or blocked,
+        or else where they crossed the goal line.
+
+        Returns:
+            DataFrame with set_piece ('corner' or 'free_kick'), x, y, end_x, end_y and
+            result ('complete', 'incomplete', 'shot' or 'goal')
+        """
+        qualifiers = self.events_df['qualifier']
+        is_corner = qualifiers.apply(lambda q: self._has_qualifier(q, 6))
+        is_free_kick = qualifiers.apply(lambda q: self._has_qualifier(q, 5))
+        is_direct_free_kick = qualifiers.apply(lambda q: self._has_qualifier(q, 26))
+
+        # Passes (type 1) and offside passes (type 2)
+        kicks = self.events_df[self.events_df['typeId'].isin([1, 2]) & (is_corner | is_free_kick)].copy()
+        kicks['set_piece'] = np.where(is_corner.loc[kicks.index], 'corner', 'free_kick')
+        kicks['end_x'] = kicks['qualifier'].apply(
+            lambda q: self._extract_qualifier_value(q, 140)
+        ).astype(float)
+        kicks['end_y'] = kicks['qualifier'].apply(
+            lambda q: self._extract_qualifier_value(q, 141)
+        ).astype(float)
+        kicks['result'] = np.where(
+            (kicks['typeId'] == 1) & (kicks['outcome'] == 1), 'complete', 'incomplete'
+        )
+
+        shots = self.events_df[
+            self.events_df['typeId'].isin(self.SHOT_TYPES) & is_direct_free_kick
+        ].copy()
+        shots['set_piece'] = 'free_kick'
+        # Saved and blocked shots record where they were stopped (146/147), the rest
+        # where they crossed the goal line (102)
+        stopped_x = shots['qualifier'].apply(lambda q: self._extract_qualifier_value(q, 146)).astype(float)
+        stopped_y = shots['qualifier'].apply(lambda q: self._extract_qualifier_value(q, 147)).astype(float)
+        goal_line_y = shots['qualifier'].apply(lambda q: self._extract_qualifier_value(q, 102)).astype(float)
+        shots['end_x'] = stopped_x.fillna(100.0)
+        shots['end_y'] = stopped_y.fillna(goal_line_y)
+        shots['result'] = np.where(shots['typeId'] == 16, 'goal', 'shot')
+
+        set_pieces = pd.concat([kicks, shots])
+
+        cols = [
+            'id', 'eventId', 'periodId', 'timeMin', 'timeSec',
+            'contestantId', 'team_name', 'is_home',
+            'playerId', 'playerName',
+            'set_piece', 'x', 'y', 'end_x', 'end_y', 'result'
+        ]
+
+        return set_pieces[[c for c in cols if c in set_pieces.columns]]
+
 
 class PassingNetworkBuilder:
     """

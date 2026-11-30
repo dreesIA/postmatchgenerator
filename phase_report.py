@@ -3,12 +3,14 @@ Phase-by-Phase Match Report Generator
 Creates detailed analysis pages for each phase of play:
 - In Possession: Build-up, Middle Progression, Final Third
 - Out of Possession: High Press, Mid/Low Block
-- Transitions: Positive (to attack), Negative (to defense)
+- Transitions: Attacking (winning the ball), Defending (losing the ball)
+- Set Pieces: Corners and free kicks
 """
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, Rectangle, FancyBboxPatch, Arrow
 from matplotlib.gridspec import GridSpec
+from matplotlib.lines import Line2D
 from matplotlib.colors import LinearSegmentedColormap
 import matplotlib.patheffects as path_effects
 import pandas as pd
@@ -26,6 +28,26 @@ TEXT_COLOR = '#1a1a1a'
 TEXT_SECONDARY = '#666666'
 PITCH_COLOR = '#c8d6a0'
 PITCH_LINES = '#2d5a27'
+
+# Set-piece outcomes: legend label, line color, landing marker, marker color, marker size.
+# The marker shape carries the outcome too, so it never rests on telling green from red.
+SET_PIECE_STYLES = {
+    'complete': ('Reached a teammate', '#2b7a3b', 'o', '#2b7a3b', 60),
+    'incomplete': ('Did not reach a teammate', '#c92a2a', 'X', '#c92a2a', 75),
+    'shot': ('Shot (saved, blocked or missed)', '#862e9c', 'D', '#862e9c', 55),
+    'goal': ('Goal', '#862e9c', '*', '#f1c40f', 320),
+}
+
+# Free kicks are grouped into six zones of the attacking half, split by the lines of the
+# 18-yard box: on a box map (goal at the top), the 18-yard line is at y = 33 and the
+# sides of the box at x = 21.1 and 78.9. Zones are listed as they sit on the map, level
+# with the box first, then in front of it, each left to right.
+FREE_KICK_ZONES = [
+    'Wide Left, Level with the Box', 'Inside the Box', 'Wide Right, Level with the Box',
+    'Left, in Front of the Box', 'Central, in Front of the Box', 'Right, in Front of the Box',
+]
+BOX_MAP_COLUMNS = [(0, 21.1), (21.1, 78.9), (78.9, 100)]  # left, central, right
+BOX_MAP_ROWS = [(33, 50), (0, 33)]  # level with the box, in front of it
 
 
 @dataclass
@@ -214,6 +236,9 @@ class PhasePage:
         - Original x maps to new y (distance from halfway line)
         - Original y maps to new x (width)
 
+        Opta's y runs from the team's right touchline (0) to its left (100), so when the
+        team attacks up the map the width is flipped, putting its left on the left.
+
         Args:
             x, y: Original coordinates (0-100 scale)
             third: 'attacking' or 'defensive'
@@ -229,7 +254,7 @@ class PhasePage:
                 # x=50 (halfway) -> y=50, x=100 (goal) -> y=0
                 new_y = 50 - (x - 50)
 
-            new_x = y  # y stays as x (width)
+            attacking_up = goal_at_top
 
         else:  # defensive third
             # Map x from 0-50 to 0-50
@@ -240,7 +265,9 @@ class PhasePage:
                 # x=0 (goal) -> y=0 (bottom), x=50 (halfway) -> y=50
                 new_y = x
 
-            new_x = y
+            attacking_up = not goal_at_top
+
+        new_x = 100 - y if attacking_up else y
 
         return new_x, new_y
 
@@ -844,10 +871,11 @@ class FinalThirdPhasePage(PhasePage):
             x, y = p['x'], p['y']
             end_x, end_y = p['end_x'], p['end_y']
 
-            # Transform to vertical half-pitch: y becomes new_x, x maps to new_y
-            new_x = y
+            # Transform to vertical half-pitch: y becomes new_x (flipped so the team's
+            # left is on the left), x maps to new_y
+            new_x = 100 - y
             new_y = x - 50  # x: 50-100 -> y: 0-50
-            new_end_x = end_y
+            new_end_x = 100 - end_y
             new_end_y = max(0, end_x - 50)
 
             alpha = 0.6 if p['is_successful'] else 0.2
@@ -886,10 +914,11 @@ class FinalThirdPhasePage(PhasePage):
             x, y = p['x'], p['y']
             end_x, end_y = p['end_x'], p['end_y']
 
-            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50
-            new_x = y
+            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50 (width flipped
+            # so the team's left is on the left)
+            new_x = 100 - y
             new_y = max(0, x - 50)
-            new_end_x = end_y
+            new_end_x = 100 - end_y
             new_end_y = max(0, end_x - 50)
 
             cross_color = '#2ecc71' if p['is_successful'] else '#e74c3c'
@@ -917,8 +946,9 @@ class FinalThirdPhasePage(PhasePage):
         for _, shot in shots.iterrows():
             x, y = shot['x'], shot['y']
 
-            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50
-            new_x = y
+            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50 (width flipped
+            # so the team's left is on the left)
+            new_x = 100 - y
             new_y = max(0, x - 50)
 
             size = shot.get('xG', 0.1) * 600 + 80
@@ -1081,7 +1111,7 @@ class HighPressPhasePage(PhasePage):
             y_vals = high_press.loc[mask, 'y'].values
 
             # Transform to vertical half-pitch: x=50->y=0, x=100->y=50
-            new_x_vals = y_vals  # y becomes x
+            new_x_vals = 100 - y_vals  # y becomes x, flipped so the team's left is on the left
             new_y_vals = x_vals - 50  # x: 50-100 -> y: 0-50
 
             ax.scatter(new_x_vals, new_y_vals,
@@ -1118,8 +1148,9 @@ class HighPressPhasePage(PhasePage):
         for _, r in high_recoveries.iterrows():
             x, y = r['x'], r['y']
 
-            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50
-            new_x = y
+            # Transform to vertical half-pitch: x=50->y=0, x=100->y=50 (width flipped
+            # so the team's left is on the left)
+            new_x = 100 - y
             new_y = x - 50
 
             ax.scatter(new_x, new_y, s=100, c='#2ecc71', marker='o',
@@ -1366,8 +1397,9 @@ class MidLowBlockPhasePage(PhasePage):
         for _, c in clearances.iterrows():
             x, y = c['x'], c['y']
 
-            # Transform to vertical half-pitch (goal at bottom)
-            new_x = y
+            # Transform to vertical half-pitch (goal at bottom, width flipped so the
+            # team's left is on the left)
+            new_x = 100 - y
             new_y = x  # x: 0-50 maps to y: 0-50
 
             ax.scatter(new_x, new_y, s=100, c='#f39c12', marker='^',
@@ -1400,8 +1432,9 @@ class MidLowBlockPhasePage(PhasePage):
         for _, r in def_recoveries.iterrows():
             x, y = r['x'], r['y']
 
-            # Transform to vertical half-pitch (goal at bottom)
-            new_x = y
+            # Transform to vertical half-pitch (goal at bottom, width flipped so the
+            # team's left is on the left)
+            new_x = 100 - y
             new_y = x  # x: 0-50 maps to y: 0-50
 
             ax.scatter(new_x, new_y, s=80, c=color, marker='o',
@@ -1465,9 +1498,9 @@ class MidLowBlockPhasePage(PhasePage):
                     ha='center', va='center', transform=ax.transAxes, fontweight='bold')
 
 
-class PositiveTransitionPage(PhasePage):
+class AttackingTransitionPage(PhasePage):
     """
-    Positive Transition Phase (Winning the Ball -> Attack)
+    Attacking Transition Phase (Winning the Ball -> Attack)
 
     Visualizations:
     1. Ball recovery locations
@@ -1484,7 +1517,7 @@ class PositiveTransitionPage(PhasePage):
 
         # Header
         ax_header = fig.add_subplot(gs[0, :])
-        self._draw_header(ax_header, "POSITIVE TRANSITIONS",
+        self._draw_header(ax_header, "ATTACKING TRANSITIONS",
                          "Winning Possession -> Attacking")
 
         # Home recovery locations
@@ -1513,7 +1546,7 @@ class PositiveTransitionPage(PhasePage):
 
         # Stats row
         ax_stats = fig.add_subplot(gs[4, :])
-        self._draw_transition_stats(ax_stats)
+        self._draw_attacking_transition_stats(ax_stats)
 
         # Footer
         ax_footer = fig.add_subplot(gs[5, :])
@@ -1641,8 +1674,8 @@ class PositiveTransitionPage(PhasePage):
         ax.set_title(f"{team_name}\nDirect Play ({len(direct_passes)}) - {success_rate:.0f}% Success",
                      fontsize=12, color=TEXT_COLOR, pad=8)
 
-    def _draw_transition_stats(self, ax: plt.Axes):
-        """Draw positive transition statistics"""
+    def _draw_attacking_transition_stats(self, ax: plt.Axes):
+        """Draw attacking transition statistics"""
         ax.set_facecolor(BACKGROUND_COLOR)
         ax.axis('off')
 
@@ -1675,7 +1708,7 @@ class PositiveTransitionPage(PhasePage):
         y_start = 0.72
         y_step = 0.15
 
-        ax.text(0.5, 0.98, "POSITIVE TRANSITION STATISTICS", fontsize=14, fontweight='bold',
+        ax.text(0.5, 0.98, "ATTACKING TRANSITION STATISTICS", fontsize=14, fontweight='bold',
                 color=TEXT_COLOR, ha='center', va='center', transform=ax.transAxes)
 
         # Team headers (with more space before first stat)
@@ -1694,9 +1727,9 @@ class PositiveTransitionPage(PhasePage):
                     ha='center', va='center', transform=ax.transAxes, fontweight='bold')
 
 
-class NegativeTransitionPage(PhasePage):
+class DefendingTransitionPage(PhasePage):
     """
-    Negative Transition Phase (Losing the Ball -> Defending)
+    Defending Transition Phase (Losing the Ball -> Defending)
 
     Visualizations:
     1. Ball loss locations
@@ -1713,7 +1746,7 @@ class NegativeTransitionPage(PhasePage):
 
         # Header
         ax_header = fig.add_subplot(gs[0, :])
-        self._draw_header(ax_header, "NEGATIVE TRANSITIONS",
+        self._draw_header(ax_header, "DEFENDING TRANSITIONS",
                          "Losing Possession -> Defending")
 
         # Home ball losses
@@ -1742,7 +1775,7 @@ class NegativeTransitionPage(PhasePage):
 
         # Stats row
         ax_stats = fig.add_subplot(gs[4, :])
-        self._draw_negative_transition_stats(ax_stats)
+        self._draw_defending_transition_stats(ax_stats)
 
         # Footer
         ax_footer = fig.add_subplot(gs[5, :])
@@ -1878,8 +1911,8 @@ class NegativeTransitionPage(PhasePage):
         ax.set_title(f"{team_name}\nFouls Committed ({len(fouls_committed)})",
                      fontsize=12, color=TEXT_COLOR, pad=8)
 
-    def _draw_negative_transition_stats(self, ax: plt.Axes):
-        """Draw negative transition statistics"""
+    def _draw_defending_transition_stats(self, ax: plt.Axes):
+        """Draw defending transition statistics"""
         ax.set_facecolor(BACKGROUND_COLOR)
         ax.axis('off')
 
@@ -1928,7 +1961,7 @@ class NegativeTransitionPage(PhasePage):
         y_start = 0.7
         y_step = 0.18
 
-        ax.text(0.5, 0.95, "NEGATIVE TRANSITION STATISTICS", fontsize=14, fontweight='bold',
+        ax.text(0.5, 0.95, "DEFENDING TRANSITION STATISTICS", fontsize=14, fontweight='bold',
                 color=TEXT_COLOR, ha='center', va='center', transform=ax.transAxes)
 
         # Team headers (with more space before first stat)
@@ -1947,9 +1980,247 @@ class NegativeTransitionPage(PhasePage):
                     ha='center', va='center', transform=ax.transAxes, fontweight='bold')
 
 
+class SetPiecesPage(PhasePage):
+    """
+    Set Pieces (Corners and Free Kicks)
+
+    Visualizations:
+    1. Corners from the left and from the right, side by side for each team
+    2. Free kicks from six zones of the attacking half, split by the lines of the
+       18-yard box, each showing where the free kicks from that zone landed
+    3. Key stats: corners, corner accuracy, free kicks, set-piece shots, xG and goals
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        set_pieces = EventProcessor(self.events_df, self.match_info).get_set_pieces()
+        self.home_set_pieces = set_pieces[set_pieces['is_home'] == True]
+        self.away_set_pieces = set_pieces[set_pieces['is_home'] == False]
+
+    def generate(self, save_path: str = None) -> plt.Figure:
+        # Row heights in inches: header; corners heading, then a team name and a row of
+        # two maps per team; free kicks heading, then a team name and two rows of three
+        # maps per team; a gap; stats; footer. Maps sit at the bottom of their rows,
+        # leaving the space above for their titles.
+        heights = [1.6, 1.5, 0.8, 5.1, 0.9, 5.1, 1.6, 0.8, 7.1, 0.9, 7.1, 0.6, 3.0, 0.5]
+        fig = plt.figure(figsize=(20, sum(heights) / 0.98), facecolor=BACKGROUND_COLOR)
+        gs = GridSpec(len(heights), 1, figure=fig, height_ratios=heights, hspace=0,
+                      left=0.03, right=0.97, top=0.99, bottom=0.01)
+
+        teams = [
+            (self.match_info.home_team_name, self.colors.home, self.home_set_pieces),
+            (self.match_info.away_team_name, self.colors.away, self.away_set_pieces),
+        ]
+
+        # Header
+        self._draw_header(fig.add_subplot(gs[0]), "SET PIECES", "Corners and Free Kicks")
+
+        # Corners: from the left and from the right, side by side
+        self._draw_section_heading(
+            fig.add_subplot(gs[1]), "CORNERS",
+            "Each line runs from the corner flag to where the delivery landed",
+            ['complete', 'incomplete'])
+        for i, (team_name, color, set_pieces) in enumerate(teams):
+            self._draw_team_label(fig.add_subplot(gs[2 + 2 * i]), team_name, color)
+            corners = set_pieces[set_pieces['set_piece'] == 'corner']
+            row = gs[3 + 2 * i].subgridspec(1, 2, wspace=0.06)
+            for j, side in enumerate(['left', 'right']):
+                ax = fig.add_subplot(row[0, j], anchor='S')
+                self._draw_corner_map(ax, corners, side, color)
+
+        # Free kicks: one map per zone, laid out as the zones sit on the pitch
+        self._draw_section_heading(
+            fig.add_subplot(gs[6]), "FREE KICKS",
+            "The attacking half split into six zones by the lines of the 18-yard box: "
+            "each map shows where the free kicks taken in its shaded zone landed",
+            ['complete', 'incomplete', 'shot', 'goal'], show_kick_spot=True)
+        for i, (team_name, color, set_pieces) in enumerate(teams):
+            self._draw_team_label(fig.add_subplot(gs[7 + 2 * i]), team_name, color)
+            free_kicks = set_pieces[(set_pieces['set_piece'] == 'free_kick') & (set_pieces['x'] >= 50)]
+            zones = self._free_kick_zone(free_kicks)
+            block = gs[8 + 2 * i].subgridspec(2, 3, wspace=0.06, hspace=0.08)
+            for zone in range(len(FREE_KICK_ZONES)):
+                ax = fig.add_subplot(block[divmod(zone, 3)], anchor='S')
+                self._draw_free_kick_zone(ax, free_kicks[zones == zone], zone, color)
+
+        # Stats row
+        self._draw_set_piece_stats(fig.add_subplot(gs[12]))
+
+        # Footer
+        self._draw_footer(fig.add_subplot(gs[13]))
+
+        if save_path:
+            fig.savefig(save_path, dpi=150, bbox_inches='tight',
+                        facecolor=fig.get_facecolor())
+
+        return fig
+
+    @staticmethod
+    def _free_kick_zone(free_kicks: pd.DataFrame) -> np.ndarray:
+        """Index into FREE_KICK_ZONES of each attacking-half free kick"""
+        # In Opta coordinates the 18-yard line is x = 83, and the box's sides are
+        # y = 78.9 (the team's left) and y = 21.1 (its right)
+        row = np.where(free_kicks['x'] >= 83, 0, 1)
+        col = np.select([free_kicks['y'] > 78.9, free_kicks['y'] < 21.1], [0, 2], default=1)
+        return row * 3 + col
+
+    def _draw_section_heading(self, ax: plt.Axes, title: str, subtitle: str,
+                              results: List[str], show_kick_spot: bool = False):
+        """Section title, with a legend for the maps below it"""
+        ax.set_facecolor(BACKGROUND_COLOR)
+        ax.axis('off')
+
+        ax.text(0.5, 0.7, title, fontsize=20, fontweight='bold',
+                color=TEXT_COLOR, ha='center', va='center', transform=ax.transAxes)
+        ax.text(0.5, 0.45, subtitle, fontsize=11, color=TEXT_SECONDARY,
+                ha='center', va='center', transform=ax.transAxes, style='italic')
+
+        handles = []
+        if show_kick_spot:
+            handles.append(Line2D([], [], linestyle='none', marker='o', markersize=6,
+                                  markerfacecolor='white', markeredgecolor=TEXT_COLOR,
+                                  label='Where the kick was taken'))
+        for result in results:
+            label, line_color, marker, marker_color, size = SET_PIECE_STYLES[result]
+            handles.append(Line2D([], [], color=line_color, lw=1.5, marker=marker,
+                                  markersize=np.sqrt(size), markerfacecolor=marker_color,
+                                  markeredgecolor=TEXT_COLOR if result == 'goal' else marker_color,
+                                  label=label))
+        ax.legend(handles=handles, loc='center', bbox_to_anchor=(0.5, 0.17),
+                  ncol=len(handles), frameon=False, fontsize=11, handlelength=2.5,
+                  columnspacing=2.5, labelcolor=TEXT_COLOR)
+
+    def _draw_team_label(self, ax: plt.Axes, team_name: str, color: str):
+        """Team name above that team's maps"""
+        ax.set_facecolor(BACKGROUND_COLOR)
+        ax.axis('off')
+        ax.text(0.5, 0.35, team_name, fontsize=16, fontweight='bold',
+                color=color, ha='center', va='center', transform=ax.transAxes)
+
+    def _draw_kicks(self, ax: plt.Axes, kicks: pd.DataFrame, show_kick_spot: bool = False):
+        """Lines from where each kick was taken to a marker where it landed, on a box map"""
+        for _, kick in kicks.iterrows():
+            label, line_color, marker, marker_color, size = SET_PIECE_STYLES[kick['result']]
+            x, y = self._transform_to_vertical(kick['x'], kick['y'])
+
+            if show_kick_spot:
+                ax.scatter(x, y, s=30, facecolors='white', edgecolors=TEXT_COLOR,
+                           linewidths=1, zorder=6)
+
+            if pd.isna(kick['end_x']) or pd.isna(kick['end_y']):
+                continue
+            end_x, end_y = self._transform_to_vertical(kick['end_x'], kick['end_y'])
+            if end_y < 0:
+                # Played back into the team's own half: stop where it leaves the map
+                end_x = x + (end_x - x) * y / (y - end_y)
+                end_y = 0
+
+            ax.plot([x, end_x], [y, end_y], color=line_color, lw=1.5, alpha=0.8,
+                    solid_capstyle='round', zorder=5)
+            ax.scatter(end_x, end_y, s=size, marker=marker, c=marker_color,
+                       edgecolors=TEXT_COLOR if kick['result'] == 'goal' else 'white',
+                       linewidths=1, zorder=10)
+
+    def _draw_corner_map(self, ax: plt.Axes, corners: pd.DataFrame, side: str, color: str):
+        """Corners from one side (vertical orientation, goal at top)"""
+        self._draw_vertical_pitch(ax, third='attacking', goal_at_top=True)
+
+        # Opta's y = 100 is the attacking team's left touchline
+        corners = corners[corners['y'] >= 50] if side == 'left' else corners[corners['y'] < 50]
+
+        # Highlight penalty box (rotated for half-pitch: y=33 to y=50)
+        rect = Rectangle((21.1, 33), 57.8, 17, fill=True, facecolor=color, alpha=0.1)
+        ax.add_patch(rect)
+
+        title = f"Corners from the {side.title()}"
+        if len(corners) == 0:
+            ax.text(50, 25, "No corners", color=TEXT_COLOR, ha='center', va='center', fontsize=12)
+            ax.set_title(title, fontsize=12, color=TEXT_COLOR, pad=8)
+            return
+
+        self._draw_kicks(ax, corners)
+
+        accuracy = (corners['result'] == 'complete').mean() * 100
+        ax.set_title(f"{title} ({len(corners)}) - {accuracy:.0f}% Accurate",
+                     fontsize=12, color=TEXT_COLOR, pad=8)
+
+    def _draw_free_kick_zone(self, ax: plt.Axes, free_kicks: pd.DataFrame, zone: int, color: str):
+        """Free kicks taken in one zone (vertical orientation, goal at top)"""
+        self._draw_vertical_pitch(ax, third='attacking', goal_at_top=True)
+
+        # The lines of the 18-yard box, extended to the halfway line and the touchlines
+        zone_line = dict(color=PITCH_LINES, lw=1, linestyle=(0, (4, 3)), alpha=0.7)
+        for x in (21.1, 78.9):
+            ax.plot([x, x], [0, 33], **zone_line)
+        ax.plot([0, 21.1], [33, 33], **zone_line)
+        ax.plot([78.9, 100], [33, 33], **zone_line)
+
+        # Shade the zone these free kicks were taken from
+        row, col = divmod(zone, 3)
+        (x0, x1), (y0, y1) = BOX_MAP_COLUMNS[col], BOX_MAP_ROWS[row]
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=color, alpha=0.15, lw=0))
+
+        title = FREE_KICK_ZONES[zone]
+        if len(free_kicks) == 0:
+            ax.text(50, 25, "No free kicks", color=TEXT_COLOR, ha='center', va='center', fontsize=11)
+            ax.set_title(title, fontsize=12, color=TEXT_COLOR, pad=6)
+            return
+
+        self._draw_kicks(ax, free_kicks, show_kick_spot=True)
+        ax.set_title(f"{title} ({len(free_kicks)})", fontsize=12, color=TEXT_COLOR, pad=6)
+
+    def _draw_set_piece_stats(self, ax: plt.Axes):
+        """Draw set-piece statistics"""
+        ax.set_facecolor(BACKGROUND_COLOR)
+        ax.axis('off')
+
+        def team_stats(set_pieces: pd.DataFrame, shots: pd.DataFrame) -> list:
+            corners = set_pieces[set_pieces['set_piece'] == 'corner']
+            free_kicks = set_pieces[(set_pieces['set_piece'] == 'free_kick') & (set_pieces['x'] >= 50)]
+            accuracy = (corners['result'] == 'complete').mean() * 100 if len(corners) > 0 else 0
+            # Shots from corners and free kicks (Opta's set-piece qualifiers), not penalties
+            set_piece_shots = shots[(shots['is_from_set_piece'] == True) & (shots['is_penalty'] == False)]
+            return [
+                len(corners),
+                f"{accuracy:.0f}",
+                len(free_kicks),
+                len(set_piece_shots),
+                f"{set_piece_shots['xG'].sum():.2f}",
+                int(set_piece_shots['is_goal'].sum()),
+            ]
+
+        labels = [
+            "Corners", "Corner Accuracy %", "Free Kicks in Attacking Half",
+            "Shots from Set Pieces", "Set-Piece xG", "Set-Piece Goals",
+        ]
+        stats = zip(team_stats(self.home_set_pieces, self.home_shots),
+                    team_stats(self.away_set_pieces, self.away_shots), labels)
+
+        y_start = 0.74
+        y_step = 0.13
+
+        ax.text(0.5, 0.98, "SET PIECE STATISTICS", fontsize=14, fontweight='bold',
+                color=TEXT_COLOR, ha='center', va='center', transform=ax.transAxes)
+
+        # Team headers (with more space before first stat)
+        ax.text(0.2, 0.88, self.match_info.home_team_name, fontsize=11,
+                color=self.colors.home, ha='center', va='center', transform=ax.transAxes, fontweight='bold')
+        ax.text(0.8, 0.88, self.match_info.away_team_name, fontsize=11,
+                color=self.colors.away, ha='center', va='center', transform=ax.transAxes, fontweight='bold')
+
+        for i, (home_val, away_val, label) in enumerate(stats):
+            y = y_start - i * y_step
+            ax.text(0.2, y, str(home_val), fontsize=14, color=self.colors.home,
+                    ha='center', va='center', transform=ax.transAxes, fontweight='bold')
+            ax.text(0.5, y, label, fontsize=10, color=TEXT_COLOR,
+                    ha='center', va='center', transform=ax.transAxes)
+            ax.text(0.8, y, str(away_val), fontsize=14, color=self.colors.away,
+                    ha='center', va='center', transform=ax.transAxes, fontweight='bold')
+
+
 class FullPhaseReport:
     """
-    Generate complete phase-by-phase match report (7 pages)
+    Generate complete phase-by-phase match report (8 pages)
     """
 
     def __init__(self, events_df: pd.DataFrame, match_info: MatchInfo, match_stats: dict = None):
@@ -1966,7 +2237,7 @@ class FullPhaseReport:
         self.take_ons = self.processor.get_take_ons()
 
     def generate_all_pages(self, output_dir: str = None) -> List[plt.Figure]:
-        """Generate all 7 phase pages"""
+        """Generate all 8 phase pages"""
 
         common_args = {
             'events_df': self.events_df,
@@ -1985,8 +2256,9 @@ class FullPhaseReport:
             ('3_final_third', FinalThirdPhasePage(**common_args)),
             ('4_high_press', HighPressPhasePage(**common_args)),
             ('5_mid_low_block', MidLowBlockPhasePage(**common_args)),
-            ('6_positive_transition', PositiveTransitionPage(**common_args)),
-            ('7_negative_transition', NegativeTransitionPage(**common_args)),
+            ('6_attacking_transition', AttackingTransitionPage(**common_args)),
+            ('7_defending_transition', DefendingTransitionPage(**common_args)),
+            ('8_set_pieces', SetPiecesPage(**common_args)),
         ]
 
         figures = []

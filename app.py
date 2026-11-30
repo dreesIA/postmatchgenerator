@@ -792,12 +792,13 @@ def show_match_overview(api, events_df, match_info, match_id):
 
 
 def show_phase_report(api, events_df, match_info, match_id):
-    """Display the phase-by-phase match report (7 pages)"""
+    """Display the phase-by-phase match report (8 pages)"""
     import re
     from io import BytesIO
 
     st.subheader("Phase-by-Phase Analysis")
-    st.caption("Detailed analysis of each phase of play: In Possession, Out of Possession, Transitions")
+    st.caption("Detailed analysis of each phase of play: In Possession, Out of Possession, "
+               "Transitions, Set Pieces")
 
     # Phase selection
     phase_options = {
@@ -806,15 +807,16 @@ def show_phase_report(api, events_df, match_info, match_id):
         "3. Final Third": "final_third",
         "4. High Press": "high_press",
         "5. Mid/Low Block": "mid_low_block",
-        "6. Positive Transitions": "positive_transition",
-        "7. Negative Transitions": "negative_transition",
+        "6. Attacking Transitions": "attacking_transition",
+        "7. Defending Transitions": "defending_transition",
+        "8. Set Pieces": "set_pieces",
         "All Phases (Full Report)": "all"
     }
 
     selected_phase = st.selectbox(
         "Select Phase to Analyze",
         list(phase_options.keys()),
-        index=7  # Default to "All Phases"
+        index=len(phase_options) - 1  # Default to "All Phases"
     )
 
     phase_key = phase_options[selected_phase]
@@ -856,8 +858,8 @@ def show_phase_report(api, events_df, match_info, match_id):
 
             st.markdown("**Transitions**")
             st.markdown("""
-            - **Positive**: Ball recoveries, counter-attack progressions, direct play
-            - **Negative**: Ball losses, counter-press actions, tactical fouls
+            - **Attacking**: Ball recoveries, counter-attack progressions, direct play
+            - **Defending**: Ball losses, counter-press actions, tactical fouls
             """)
 
         with col2:
@@ -865,6 +867,12 @@ def show_phase_report(api, events_df, match_info, match_id):
             st.markdown("""
             - **High Press**: Pressing triggers, high recoveries, PPDA
             - **Mid/Low Block**: Defensive shape, clearances, blocks
+            """)
+
+            st.markdown("**Set Pieces**")
+            st.markdown("""
+            - **Corners**: Where corners from the left and right were delivered
+            - **Free Kicks**: Where free kicks from six zones around the 18-yard box landed
             """)
 
     if st.button("Generate Phase Report", type="primary"):
@@ -913,7 +921,7 @@ def show_phase_report(api, events_df, match_info, match_id):
                     from phase_report import (
                         BuildUpPhasePage, MiddleProgressionPhasePage, FinalThirdPhasePage,
                         HighPressPhasePage, MidLowBlockPhasePage,
-                        PositiveTransitionPage, NegativeTransitionPage
+                        AttackingTransitionPage, DefendingTransitionPage, SetPiecesPage
                     )
 
                     common_args = {
@@ -933,8 +941,9 @@ def show_phase_report(api, events_df, match_info, match_id):
                         "final_third": FinalThirdPhasePage,
                         "high_press": HighPressPhasePage,
                         "mid_low_block": MidLowBlockPhasePage,
-                        "positive_transition": PositiveTransitionPage,
-                        "negative_transition": NegativeTransitionPage,
+                        "attacking_transition": AttackingTransitionPage,
+                        "defending_transition": DefendingTransitionPage,
+                        "set_pieces": SetPiecesPage,
                     }
 
                     page_class = phase_map[phase_key]
