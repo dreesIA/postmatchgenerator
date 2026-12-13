@@ -4,7 +4,7 @@ Creates a comprehensive match analysis PNG with multiple visualizations
 """
 
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, Rectangle
+from matplotlib.patches import Ellipse, Rectangle
 from matplotlib.gridspec import GridSpec
 import pandas as pd
 from typing import Tuple, Dict
@@ -27,6 +27,12 @@ class TeamColors:
 BACKGROUND_COLOR = '#f5f5f0'
 TEXT_COLOR = '#1a1a1a'
 TEXT_SECONDARY = '#666666'
+
+# A pitch is about 105m long and 68m wide, but Opta coordinates run 0-100 both ways, so
+# maps scale their axes to keep the pitch's real shape
+PITCH_LENGTH = 105
+PITCH_WIDTH = 68
+CENTER_CIRCLE_RADIUS = 9.15  # metres
 
 
 class MatchOverview:
@@ -80,7 +86,7 @@ class MatchOverview:
             team_id=self.match_info.away_team_id
         )
 
-    def generate(self, save_path: str = None, figsize: Tuple[int, int] = (28, 40)) -> plt.Figure:
+    def generate(self, save_path: str = None, figsize: Tuple[int, int] = (28, 44)) -> plt.Figure:
         """
         Generate the complete match overview
 
@@ -98,9 +104,9 @@ class MatchOverview:
         gs = GridSpec(
             10, 4,
             figure=fig,
-            height_ratios=[0.6, 0.4, 3, 3, 3, 3, 3, 0.3, 3.5, 1],
+            height_ratios=[0.6, 0.4, 3, 3, 3, 3, 3, 0.3, 4.5, 1],
             width_ratios=[1.2, 0.8, 0.8, 1.2],
-            hspace=0.12,
+            hspace=0.2,
             wspace=0.06
         )
 
@@ -155,16 +161,20 @@ class MatchOverview:
         self._draw_chance_origins(ax_away_chance, is_home=False)
 
         # === CENTER COLUMNS (1-2) ===
+        # The shot map is wider than it is tall, so the center is split to fit it rather
+        # than following the side rows: stats table, shot map, game control
+        center = gs[2:7, 1:3].subgridspec(3, 1, height_ratios=[10.4, 5.8, 4.4], hspace=0.11)
+
         # Stats Table
-        ax_stats = fig.add_subplot(gs[2:4, 1:3])
+        ax_stats = fig.add_subplot(center[0])
         self._draw_stats_table(ax_stats)
 
         # Combined Shot Map
-        ax_shots = fig.add_subplot(gs[4:6, 1:3])
+        ax_shots = fig.add_subplot(center[1])
         self._draw_combined_shot_map(ax_shots)
 
         # Game Control Index
-        ax_control = fig.add_subplot(gs[6, 1:3])
+        ax_control = fig.add_subplot(center[2])
         self._draw_game_control(ax_control)
 
         # === BOTTOM ROW - Pass Flow Maps Side by Side in Center ===
@@ -235,7 +245,9 @@ class MatchOverview:
         ax.plot([50, 50], [0, 100], color=lc, lw=lw)
 
         # Center circle
-        center_circle = Circle((50, 50), 9.15, fill=False, color=lc, lw=lw)
+        center_circle = Ellipse((50, 50), 2 * CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH,
+                                2 * CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH,
+                                fill=False, color=lc, lw=lw)
         ax.add_patch(center_circle)
 
         # Penalty areas
@@ -248,9 +260,21 @@ class MatchOverview:
 
         ax.set_xlim(-3, 103)
         ax.set_ylim(-5, 105)
-        # Use adjustable aspect to allow pitch to fill more space
-        ax.set_aspect('equal', adjustable='box')
+        # x runs along the length and y across the width
+        ax.set_aspect(PITCH_WIDTH / PITCH_LENGTH, adjustable='box')
+        self._anchor_pitch(ax)
         ax.axis('off')
+
+    @staticmethod
+    def _anchor_pitch(ax: plt.Axes):
+        """Sit a map against its neighbours in a row of maps, so any room the pitch doesn't
+        fill goes to the outside of the row instead of between the maps"""
+        spec = ax.get_subplotspec()
+        if spec is None:
+            return
+        first = spec.colspan.start == 0
+        last = spec.colspan.stop == spec.get_gridspec().ncols
+        ax.set_anchor('C' if first == last else 'E' if first else 'W')
 
     def _draw_passing_network(self, ax: plt.Axes, is_home: bool):
         """Draw passing network for a team"""

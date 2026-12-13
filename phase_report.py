@@ -8,7 +8,7 @@ Creates detailed analysis pages for each phase of play:
 """
 
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, Rectangle, FancyBboxPatch, Arrow
+from matplotlib.patches import Ellipse, Rectangle, FancyBboxPatch, Arrow
 from matplotlib.gridspec import GridSpec
 from matplotlib.lines import Line2D
 from matplotlib.colors import LinearSegmentedColormap
@@ -28,6 +28,12 @@ TEXT_COLOR = '#1a1a1a'
 TEXT_SECONDARY = '#666666'
 PITCH_COLOR = '#c8d6a0'
 PITCH_LINES = '#2d5a27'
+
+# A pitch is about 105m long and 68m wide, but Opta coordinates run 0-100 both ways, so
+# maps scale their axes to keep the pitch's real shape
+PITCH_LENGTH = 105
+PITCH_WIDTH = 68
+CENTER_CIRCLE_RADIUS = 9.15  # metres
 
 # Set-piece outcomes: legend label, line color, landing marker, marker color, marker size.
 # The marker shape carries the outcome too, so it never rests on telling green from red.
@@ -98,7 +104,9 @@ class PhasePage:
             # Full pitch
             ax.plot([0, 100, 100, 0, 0], [0, 0, 100, 100, 0], color=lc, lw=lw)
             ax.plot([50, 50], [0, 100], color=lc, lw=lw)
-            center_circle = Circle((50, 50), 9.15, fill=False, color=lc, lw=lw)
+            center_circle = Ellipse((50, 50), 2 * CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH,
+                                    2 * CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH,
+                                    fill=False, color=lc, lw=lw)
             ax.add_patch(center_circle)
             # Left penalty area
             ax.plot([0, 17, 17, 0], [21.1, 21.1, 78.9, 78.9], color=lc, lw=lw)
@@ -123,8 +131,21 @@ class PhasePage:
             ax.set_xlim(47, 103)
             ax.set_ylim(-5, 105)
 
-        ax.set_aspect('equal', adjustable='box')
+        # x runs along the length and y across the width
+        ax.set_aspect(PITCH_WIDTH / PITCH_LENGTH, adjustable='box')
+        self._anchor_pitch(ax)
         ax.axis('off')
+
+    @staticmethod
+    def _anchor_pitch(ax: plt.Axes):
+        """Sit a map against its neighbours in a row of maps, so any room the pitch doesn't
+        fill goes to the outside of the row instead of between the maps"""
+        spec = ax.get_subplotspec()
+        if spec is None:
+            return
+        first = spec.colspan.start == 0
+        last = spec.colspan.stop == spec.get_gridspec().ncols
+        ax.set_anchor('C' if first == last else 'E' if first else 'W')
 
     def _draw_vertical_pitch(self, ax: plt.Axes, third: str = 'attacking', goal_at_top: bool = True):
         """
@@ -161,8 +182,8 @@ class PhasePage:
                 ax.plot([44, 56], [50, 50], color=lc, lw=2.5)
                 # Center circle arc (partial, at bottom - only show top half that's visible)
                 theta = np.linspace(0, np.pi, 50)
-                circle_x = 50 + 9.15 * np.cos(theta)
-                circle_y = 0 + 9.15 * np.sin(theta)
+                circle_x = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH * np.cos(theta)
+                circle_y = 0 + CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH * np.sin(theta)
                 ax.plot(circle_x, circle_y, color=lc, lw=lw)
             else:
                 # Goal at bottom (y=0), halfway line at top (y=50)
@@ -178,8 +199,8 @@ class PhasePage:
                 ax.plot([44, 56], [0, 0], color=lc, lw=2.5)
                 # Center circle arc (partial, at top - only show bottom half that's visible)
                 theta = np.linspace(np.pi, 2*np.pi, 50)
-                circle_x = 50 + 9.15 * np.cos(theta)
-                circle_y = 50 + 9.15 * np.sin(theta)
+                circle_x = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH * np.cos(theta)
+                circle_y = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH * np.sin(theta)
                 ax.plot(circle_x, circle_y, color=lc, lw=lw)
 
         else:  # defensive third
@@ -197,8 +218,8 @@ class PhasePage:
                 ax.plot([44, 56], [50, 50], color=lc, lw=2.5)
                 # Center circle arc (partial, at bottom - only show top half that's visible)
                 theta = np.linspace(0, np.pi, 50)
-                circle_x = 50 + 9.15 * np.cos(theta)
-                circle_y = 0 + 9.15 * np.sin(theta)
+                circle_x = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH * np.cos(theta)
+                circle_y = 0 + CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH * np.sin(theta)
                 ax.plot(circle_x, circle_y, color=lc, lw=lw)
             else:
                 # Goal at bottom (y=0) - own goal being defended
@@ -214,14 +235,16 @@ class PhasePage:
                 ax.plot([44, 56], [0, 0], color=lc, lw=2.5)
                 # Center circle arc (partial, at top - only show bottom half that's visible)
                 theta = np.linspace(np.pi, 2*np.pi, 50)
-                circle_x = 50 + 9.15 * np.cos(theta)
-                circle_y = 50 + 9.15 * np.sin(theta)
+                circle_x = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_WIDTH * np.cos(theta)
+                circle_y = 50 + CENTER_CIRCLE_RADIUS * 100 / PITCH_LENGTH * np.sin(theta)
                 ax.plot(circle_x, circle_y, color=lc, lw=lw)
 
         ax.set_xlim(-5, 105)
         ax.set_ylim(-3, 53)
 
-        ax.set_aspect('equal', adjustable='box')
+        # x runs across the width and y along the length
+        ax.set_aspect(PITCH_LENGTH / PITCH_WIDTH, adjustable='box')
+        self._anchor_pitch(ax)
         ax.axis('off')
 
     def _transform_to_vertical(self, x: float, y: float, third: str = 'attacking',
@@ -403,10 +426,12 @@ class BuildUpPhasePage(PhasePage):
             (passes['end_y'].notna())
         ].copy()
 
-        # Highlight own third zone
-        rect = Rectangle((0, 0), 33.33, 100, fill=True, facecolor=color, alpha=0.1)
+        # Highlight own third zone (on the right for the away team, whose passes are
+        # flipped to attack right to left)
+        own_third_x = 0 if is_home else 66.67
+        rect = Rectangle((own_third_x, 0), 33.33, 100, fill=True, facecolor=color, alpha=0.1)
         ax.add_patch(rect)
-        ax.axvline(x=33.33, color=color, linestyle='--', alpha=0.5, lw=1.5)
+        ax.axvline(x=33.33 if is_home else 66.67, color=color, linestyle='--', alpha=0.5, lw=1.5)
 
         if len(buildup_passes) == 0:
             ax.text(50, 50, "No data", color=TEXT_COLOR, ha='center', va='center', fontsize=12)
@@ -496,27 +521,30 @@ class BuildUpPhasePage(PhasePage):
         corridor_counts = buildup_passes['corridor'].value_counts()
         total = corridor_counts.sum()
 
-        # Draw horizontal bar chart
+        # Draw vertical bar chart, corridors left to right as the team sees them
         corridors = ['Left', 'Center', 'Right']
         values = [corridor_counts.get(c, 0) for c in corridors]
         pcts = [v/total*100 if total > 0 else 0 for v in values]
 
-        y_pos = [2, 1, 0]
-        bars = ax.barh(y_pos, pcts, color=color, alpha=0.7, height=0.6)
+        x_pos = [0, 1, 2]
+        bars = ax.bar(x_pos, pcts, color=color, alpha=0.7, width=0.6)
 
-        for i, (bar, pct, val) in enumerate(zip(bars, pcts, values)):
-            ax.text(bar.get_width() + 1, bar.get_y() + bar.get_height()/2,
-                    f'{pct:.0f}% ({val})', va='center', fontsize=10, color=TEXT_COLOR)
+        for bar, pct, val in zip(bars, pcts, values):
+            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1.5,
+                    f'{pct:.0f}% ({val})', ha='center', va='bottom', fontsize=10, color=TEXT_COLOR)
 
-        ax.set_yticks(y_pos)
-        ax.set_yticklabels(corridors, fontsize=11, color=TEXT_COLOR)
-        ax.set_xlim(0, 100)
-        ax.set_xlabel('% of Build-Up Passes', fontsize=10, color=TEXT_COLOR)
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(corridors, fontsize=11, color=TEXT_COLOR)
+        ax.set_ylim(0, 100)
+        ax.set_ylabel('% of Build-Up Passes', fontsize=10, color=TEXT_COLOR)
         ax.set_title(f"{team_name}\nBuild-Up Corridor Preference", fontsize=12, color=TEXT_COLOR, pad=8)
 
         for spine in ax.spines.values():
             spine.set_visible(False)
+        ax.spines['bottom'].set_visible(True)  # baseline for the bars
+        ax.spines['bottom'].set_color('#c2c2c2')
         ax.tick_params(colors=TEXT_COLOR)
+        ax.tick_params(axis='x', length=0)
 
     def _draw_buildup_stats(self, ax: plt.Axes):
         """Draw build-up phase statistics"""
@@ -790,10 +818,10 @@ class FinalThirdPhasePage(PhasePage):
     Final Third Phase Analysis (Attacking Third - x: 66.66-100)
 
     Visualizations:
-    1. Passes in final third
+    1. Shot map and xG
     2. Zone 14 and half-space entries
     3. Crosses and cutbacks
-    4. Shot map and xG
+    4. Passes in final third
     5. Key stats: passes, crosses, shots, xG
     """
 
@@ -808,13 +836,13 @@ class FinalThirdPhasePage(PhasePage):
         self._draw_header(ax_header, "FINAL THIRD PHASE",
                          "In Possession - Attacking Third (66-100%)")
 
-        # Home final third map
-        ax_home_ft = fig.add_subplot(gs[1, 0])
-        self._draw_final_third_map(ax_home_ft, is_home=True)
+        # Home shot map
+        ax_home_shots = fig.add_subplot(gs[1, 0])
+        self._draw_shot_map(ax_home_shots, is_home=True)
 
-        # Away final third map
-        ax_away_ft = fig.add_subplot(gs[1, 1])
-        self._draw_final_third_map(ax_away_ft, is_home=False)
+        # Away shot map
+        ax_away_shots = fig.add_subplot(gs[1, 1])
+        self._draw_shot_map(ax_away_shots, is_home=False)
 
         # Home crosses and cutbacks
         ax_home_cross = fig.add_subplot(gs[2, 0])
@@ -824,13 +852,13 @@ class FinalThirdPhasePage(PhasePage):
         ax_away_cross = fig.add_subplot(gs[2, 1])
         self._draw_crosses_map(ax_away_cross, is_home=False)
 
-        # Home shot map
-        ax_home_shots = fig.add_subplot(gs[3, 0])
-        self._draw_shot_map(ax_home_shots, is_home=True)
+        # Home final third map
+        ax_home_ft = fig.add_subplot(gs[3, 0])
+        self._draw_final_third_map(ax_home_ft, is_home=True)
 
-        # Away shot map
-        ax_away_shots = fig.add_subplot(gs[3, 1])
-        self._draw_shot_map(ax_away_shots, is_home=False)
+        # Away final third map
+        ax_away_ft = fig.add_subplot(gs[3, 1])
+        self._draw_final_third_map(ax_away_ft, is_home=False)
 
         # Stats row
         ax_stats = fig.add_subplot(gs[4, :])
@@ -1187,7 +1215,8 @@ class HighPressPhasePage(PhasePage):
         cmap = LinearSegmentedColormap.from_list('custom', ['#f5f5f0', color], N=100)
 
         extent = [0, 100, 0, 100]
-        ax.imshow(heatmap.T, extent=extent, origin='lower', cmap=cmap, alpha=0.6, aspect='auto')
+        ax.imshow(heatmap.T, extent=extent, origin='lower', cmap=cmap, alpha=0.6,
+                  aspect=PITCH_WIDTH / PITCH_LENGTH)  # keep the pitch's shape
 
         # Calculate average defensive line
         avg_x = x_vals.mean()
@@ -2000,9 +2029,9 @@ class SetPiecesPage(PhasePage):
     def generate(self, save_path: str = None) -> plt.Figure:
         # Row heights in inches: header; corners heading, then a team name and a row of
         # two maps per team; free kicks heading, then a team name and two rows of three
-        # maps per team; a gap; stats; footer. Maps sit at the bottom of their rows,
-        # leaving the space above for their titles.
-        heights = [1.6, 1.5, 0.8, 5.1, 0.9, 5.1, 1.6, 0.8, 7.1, 0.9, 7.1, 0.6, 3.0, 0.5]
+        # maps per team; a gap; stats; footer. Maps fill the height of their rows, with
+        # their titles in the bottom of the row above.
+        heights = [1.6, 1.5, 0.9, 4.6, 1.2, 4.6, 1.6, 0.9, 8.3, 1.2, 8.3, 0.6, 3.0, 0.5]
         fig = plt.figure(figsize=(20, sum(heights) / 0.98), facecolor=BACKGROUND_COLOR)
         gs = GridSpec(len(heights), 1, figure=fig, height_ratios=heights, hspace=0,
                       left=0.03, right=0.97, top=0.99, bottom=0.01)
@@ -2025,8 +2054,7 @@ class SetPiecesPage(PhasePage):
             corners = set_pieces[set_pieces['set_piece'] == 'corner']
             row = gs[3 + 2 * i].subgridspec(1, 2, wspace=0.06)
             for j, side in enumerate(['left', 'right']):
-                ax = fig.add_subplot(row[0, j], anchor='S')
-                self._draw_corner_map(ax, corners, side, color)
+                self._draw_corner_map(fig.add_subplot(row[0, j]), corners, side, color)
 
         # Free kicks: one map per zone, laid out as the zones sit on the pitch
         self._draw_section_heading(
@@ -2038,9 +2066,10 @@ class SetPiecesPage(PhasePage):
             self._draw_team_label(fig.add_subplot(gs[7 + 2 * i]), team_name, color)
             free_kicks = set_pieces[(set_pieces['set_piece'] == 'free_kick') & (set_pieces['x'] >= 50)]
             zones = self._free_kick_zone(free_kicks)
-            block = gs[8 + 2 * i].subgridspec(2, 3, wspace=0.06, hspace=0.08)
+            # The gap between the two rows holds the second row's titles
+            block = gs[8 + 2 * i].subgridspec(2, 3, wspace=0.06, hspace=0.13)
             for zone in range(len(FREE_KICK_ZONES)):
-                ax = fig.add_subplot(block[divmod(zone, 3)], anchor='S')
+                ax = fig.add_subplot(block[divmod(zone, 3)])
                 self._draw_free_kick_zone(ax, free_kicks[zones == zone], zone, color)
 
         # Stats row
@@ -2091,11 +2120,12 @@ class SetPiecesPage(PhasePage):
                   columnspacing=2.5, labelcolor=TEXT_COLOR)
 
     def _draw_team_label(self, ax: plt.Axes, team_name: str, color: str):
-        """Team name above that team's maps"""
+        """Team name above that team's maps, clear of the map titles below it"""
         ax.set_facecolor(BACKGROUND_COLOR)
         ax.axis('off')
-        ax.text(0.5, 0.35, team_name, fontsize=16, fontweight='bold',
-                color=color, ha='center', va='center', transform=ax.transAxes)
+        ax.annotate(team_name, xy=(0.5, 0), xycoords='axes fraction', xytext=(0, 32),
+                    textcoords='offset points', ha='center', va='bottom',
+                    fontsize=16, fontweight='bold', color=color)
 
     def _draw_kicks(self, ax: plt.Axes, kicks: pd.DataFrame, show_kick_spot: bool = False):
         """Lines from where each kick was taken to a marker where it landed, on a box map"""
