@@ -40,6 +40,16 @@ Matches already bundled are skipped. Match lists and squads are always refreshed
 The season ID is the part of a Scoresway URL after the league name, e.g.
 `/soccer/usl-championship-2026/cbkjk31sv9wm38ljg3vxhtus4/`.
 
+### Report PDFs for a team's season
+
+```bash
+python build_team_reports.py --season <season ID> --team "Greenville Triumph"
+```
+
+Makes a folder with one PDF per match: the Full Report first, then the phase-by-phase
+report. Bundle the season first so it runs without the live feed. The team name is spelled
+as the feed spells it; a wrong name lists the season's teams.
+
 ## Live data on a rate-limited host: Cloudflare Worker relay
 
 The app's live requests can go through a free Cloudflare Worker
