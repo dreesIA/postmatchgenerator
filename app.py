@@ -127,19 +127,22 @@ def bundled_seasons():
     """Seasons with matches in snapshots/, newest first, as dicts of
     tournament_id, name, matches (number bundled), and last (date of the last one)"""
     bundled = {p.name.split('.')[0] for p in (SNAPSHOT_DIR / 'matchevent').glob('*.json.gz')}
-    seasons = []
+    seasons = {}
     for path in (SNAPSHOT_DIR / 'match').glob('*.json.gz'):
         matches = json.loads(gzip.decompress(path.read_bytes())).get('match', [])
         dates = [m['matchInfo'].get('date', '')[:10] for m in matches if m['matchInfo']['id'] in bundled]
         if dates:
             info = matches[0]['matchInfo']
-            seasons.append({
+            # A big season's match list is bundled as several pages, one file each
+            season = seasons.setdefault(info['tournamentCalendar']['id'], {
                 'tournament_id': info['tournamentCalendar']['id'],
                 'name': f"{info['competition']['name']} {info['tournamentCalendar']['name']}",
-                'matches': len(dates),
-                'last': max(dates),
+                'matches': 0,
+                'last': '',
             })
-    return sorted(seasons, key=lambda s: s['last'], reverse=True)
+            season['matches'] += len(dates)
+            season['last'] = max(season['last'], max(dates))
+    return sorted(seasons.values(), key=lambda s: s['last'], reverse=True)
 
 
 def bundled_seasons_text():

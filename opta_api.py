@@ -524,8 +524,17 @@ class OptaAPI:
         }
         
         data = self._fetch(url, params)
-        
+
         matches = data.get('match', [])
+        # The feed returns at most page_size matches per request, so bigger seasons (MLS
+        # NEXT Pro has over 400) continue on later pages. The first page's request is
+        # unchanged, so its bundled snapshot still matches.
+        page = 1
+        while len(data.get('match', [])) == page_size:
+            page += 1
+            data = self._fetch(url, {**params, '_pgNm': str(page)})
+            matches += data.get('match', [])
+
         return pd.json_normalize(matches)
     
     def get_squad(self, team_id: str, tournament_id: str) -> pd.DataFrame:
@@ -708,6 +717,11 @@ class EventProcessor:
     
     def _preprocess_events(self):
         """Add common derived columns"""
+        # A penalty shootout (period 5) decides a tied match but isn't part of its play, so
+        # leave its kicks and saves out of shots, goals, xG and defensive actions
+        if 'periodId' in self.events_df.columns:
+            self.events_df = self.events_df[self.events_df['periodId'] != 5].copy()
+
         # Ensure qualifier column exists and handle NaN
         if 'qualifier' not in self.events_df.columns:
             self.events_df['qualifier'] = [[] for _ in range(len(self.events_df))]
